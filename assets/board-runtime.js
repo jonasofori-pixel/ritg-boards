@@ -105,9 +105,27 @@
     return node;
   }
 
+  // Open every containing report before focusing a source section. Scrolling never replaces the
+  // key fragment in a client's link, and keyboard users land on the section they asked for.
+  function jumpTo(target) {
+    if (!target) return;
+    for (var parent = target; parent; parent = parent.parentElement) {
+      if (parent.tagName === 'DETAILS') parent.open = true;
+    }
+    requestAnimationFrame(function () {
+      var heading = target.querySelector('summary, h2, h3') || target;
+      if (heading.tagName !== 'SUMMARY') heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+      var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+    });
+  }
+
   function applyTemplate(frag, t) {
     var gp = frag.querySelector('.gp');
     if (!gp) return;
+    var v2 = t.v2;
+    if (v2) gp.classList.add('rt-v2');
     function orig(name) { return frag.querySelector('[data-draw="' + name + '"]'); }
     function value(name) {
       var o = orig(name);
@@ -123,6 +141,14 @@
         target.appendChild(m ? value(m[1]) : document.createTextNode(part));
       });
       return target;
+    }
+    function jumpButton(label, id, cls) {
+      var button = el('button', cls, label);
+      button.type = 'button';
+      button.setAttribute('data-jump', id);
+      button.setAttribute('aria-controls', id);
+      button.addEventListener('click', function () { jumpTo(document.getElementById(id)); });
+      return button;
     }
 
     // A section, or a wrapper (such as a two-column row) holding several sections, moves as one unit.
@@ -151,12 +177,29 @@
     var asof = head && head.querySelector('.gp-asof');
     var title = head && head.querySelector('h1');
     if (title && t.title) title.textContent = t.title;
+    if (v2 && title) {
+      title.textContent = title.textContent.replace(/\s+Performance Board$/i, '');
+      var edition = el('span', 'rt-edition', 'Performance Board 2.0');
+      if (head) head.insertBefore(edition, title);
+    }
     if (intro) intro.remove();
     if (asof) asof.remove();
+    var dates = null;
     if (head) {
       var meta = el('div', 'rt-meta');
       if (t.period) meta.appendChild(el('p', 'rt-period', t.period));
       head.appendChild(meta);
+      if (asof) {
+        dates = el('details', 'rt-source-dates');
+        dates.appendChild(el('summary', null, 'Source dates'));
+        var sourceList = el('ul', 'rt-asof');
+        Array.prototype.forEach.call(asof.children.length ? asof.children : [asof], function (sp) {
+          var item = el('li');
+          item.textContent = sp.textContent;
+          sourceList.appendChild(item);
+        });
+        dates.appendChild(sourceList);
+      }
     }
 
     // Scorecard
@@ -166,10 +209,12 @@
     (t.tiles || []).forEach(function (tile) {
       var d = el('div', 'rt-tile');
       d.setAttribute('role', 'listitem');
+      if (tile.category) d.appendChild(el('p', 'rt-category', tile.category));
       d.appendChild(el('p', 'rt-k', tile.label));
       var v = el('p', 'rt-v');
       v.appendChild(value(tile.value));
       d.appendChild(v);
+      if (tile.period) d.appendChild(el('p', 'rt-metric-period', tile.period));
       var bar = tile.bar && orig(tile.bar);
       var pace = false;
       if (bar && bar.parentElement) {
@@ -190,7 +235,12 @@
         }
         d.appendChild(fill(s, tile.sub));
       }
-      if (tile.note) d.appendChild(fill(el('p', 'rt-n'), tile.note));
+      if (tile.note && v2) {
+        var definition = el('details', 'rt-metric-definition');
+        definition.appendChild(el('summary', null, 'How counted'));
+        definition.appendChild(fill(el('p', 'rt-n'), tile.note));
+        d.appendChild(definition);
+      } else if (tile.note) d.appendChild(fill(el('p', 'rt-n'), tile.note));
       if (pace) d.appendChild(el('p', 'rt-pace'));
       score.appendChild(d);
     });
@@ -199,10 +249,12 @@
     var next = null;
     if (t.priorities && t.priorities.length) {
       next = el('section', 'gp-sec rt-next');
-      var heading = el('h2', 'gp-h2', 'What to do next');
+      next.id = 'rt-next';
+      var heading = el('h2', 'gp-h2', v2 ? 'Action plan' : 'Next actions');
       heading.id = 'rt-next-title';
       next.setAttribute('aria-labelledby', heading.id);
       next.appendChild(heading);
+      if (v2) next.appendChild(el('p', 'rt-section-note', 'Suggested next steps from this report.'));
       var priorities = el('ul', 'rt-priorities');
       t.priorities.forEach(function (priority) {
         var item = el('li');
@@ -276,6 +328,66 @@
     }
     if (foot) about.appendChild(foot);
 
+    // The owner view has one clear priority and three separately sourced opportunities. These are
+    // independent cohorts, not a conversion funnel or quantities that can be added together.
+    var hero = null;
+    var signals = null;
+    var report = null;
+    if (v2) {
+      hero = el('section', 'rt-hero');
+      hero.setAttribute('aria-labelledby', 'rt-hero-title');
+      var story = el('div', 'rt-hero-story');
+      story.appendChild(el('p', 'rt-hero-kicker', 'The priority'));
+      var heroTitle = el('h2', null, v2.headline);
+      heroTitle.id = 'rt-hero-title';
+      story.appendChild(heroTitle);
+      story.appendChild(el('p', 'rt-hero-summary', v2.summary));
+      var controls = el('div', 'rt-hero-controls');
+      if (next) controls.appendChild(jumpButton('See the action plan', 'rt-next', 'rt-primary'));
+      controls.appendChild(jumpButton('Explore the report', 'rt-report', 'rt-secondary'));
+      story.appendChild(controls);
+      hero.appendChild(story);
+      var context = el('aside', 'rt-outcome-note');
+      context.appendChild(el('p', 'rt-context-label', 'What this report establishes'));
+      context.appendChild(el('p', null, v2.outcomeNote));
+      hero.appendChild(context);
+
+      signals = el('section', 'rt-opportunities');
+      signals.id = 'rt-opportunities';
+      signals.setAttribute('aria-labelledby', 'rt-opportunity-title');
+      var signalHead = el('div', 'rt-section-heading');
+      var signalTitle = el('h2', null, 'Where to focus');
+      signalTitle.id = 'rt-opportunity-title';
+      signalHead.appendChild(signalTitle);
+      signalHead.appendChild(el('p', null, 'Separate measures. Each keeps its own date window.'));
+      signals.appendChild(signalHead);
+      var signalGrid = el('div', 'rt-signals');
+      v2.signals.forEach(function (signal) {
+        var card = el('article', 'rt-signal' + (signal.tone === 'attention' ? ' rt-signal-attention' : ''));
+        card.appendChild(el('p', 'rt-signal-label', signal.label));
+        var amount = el('p', 'rt-signal-value');
+        amount.appendChild(value(signal.value));
+        if (signal.unit) amount.appendChild(el('span', 'rt-signal-unit', signal.unit));
+        card.appendChild(amount);
+        card.appendChild(el('p', 'rt-metric-period', signal.period));
+        card.appendChild(fill(el('p', 'rt-signal-detail'), signal.detail));
+        card.appendChild(jumpButton('Inspect evidence', signal.section, 'rt-evidence'));
+        signalGrid.appendChild(card);
+      });
+      signals.appendChild(signalGrid);
+
+      report = el('details', 'rt-report');
+      report.id = 'rt-report';
+      var reportSummary = el('summary');
+      reportSummary.appendChild(el('span', 'rt-report-title', 'Full performance report'));
+      reportSummary.appendChild(el('span', 'rt-report-caption', 'Results, calls, channels and source detail'));
+      report.appendChild(reportSummary);
+      var reportBody = el('div', 'rt-report-body');
+      built.forEach(function (g) { reportBody.appendChild(g.node); });
+      reportBody.appendChild(about);
+      report.appendChild(reportBody);
+    }
+
     // Jump buttons. They scroll in place: a #link would drop the board's key from the address.
     var jump = el('nav', 'rt-jump');
     jump.setAttribute('aria-label', 'Sections');
@@ -283,26 +395,28 @@
       var btn = el('button', null, g.label);
       btn.type = 'button';
       btn.setAttribute('aria-controls', g.node.id);
-      btn.addEventListener('click', function () {
-        if (g.node.tagName === 'DETAILS') g.node.open = true;
-        var target = g.node.querySelector('summary, h2, h3');
-        if (target) {
-          if (target.tagName !== 'SUMMARY') target.tabIndex = -1;
-          target.focus({ preventScroll: true });
-        }
-        var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        g.node.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
-      });
+      btn.addEventListener('click', function () { jumpTo(g.node); });
       jump.appendChild(btn);
     });
 
     // New order inside the board.
-    var order = [score];
+    var overview = el('div', 'rt-score-heading');
+    overview.appendChild(el('h2', null, 'Performance at a glance'));
+    if (dates) overview.appendChild(dates);
+    var order = [];
+    if (hero) order.push(hero);
+    order.push(overview, score);
     if (t.note) order.push(el('p', 'rt-board-note', t.note));
+    if (signals) order.push(signals);
     if (next) order.push(next);
-    order.push(jump);
-    built.forEach(function (g) { order.push(g.node); });
-    order.push(about);
+    if (report) {
+      report.querySelector('.rt-report-body').insertBefore(jump, report.querySelector('.rt-report-body').firstChild);
+      order.push(report);
+    } else {
+      order.push(jump);
+      built.forEach(function (g) { order.push(g.node); });
+      order.push(about);
+    }
     var anchor = head && head.parentElement === gp ? head.nextSibling : gp.firstChild;
     order.forEach(function (n) { gp.insertBefore(n, anchor); });
   }
@@ -365,7 +479,10 @@
 
   function tools(board, root, dash) {
     var upd = document.getElementById('ritg-upd');
-    if (upd && board.updated) {
+    // New scorecards show actual metric periods and source reads. A data-file write time must not
+    // look like a fresh provider read. Keep the old date only for older cached templates.
+    var datedTiles = board.template && board.template.tiles && board.template.tiles.every(function (t) { return t.period; });
+    if (upd && board.updated && !datedTiles) {
       var meta = root.querySelector('.rt-meta');
       if (meta) meta.appendChild(upd);
       upd.textContent = board.updated;

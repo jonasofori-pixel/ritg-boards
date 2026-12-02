@@ -190,12 +190,14 @@
       if (t.period) meta.appendChild(el('p', 'rt-period', t.period));
       head.appendChild(meta);
       if (asof) {
+        // Copy each source line with its drawn values in place. The page's draws have not run yet, so
+        // copying the text would keep the "—" placeholders; the copied values are filled when they run.
         dates = el('details', 'rt-source-dates');
         dates.appendChild(el('summary', null, 'Source dates'));
         var sourceList = el('ul', 'rt-asof');
         Array.prototype.forEach.call(asof.children.length ? asof.children : [asof], function (sp) {
           var item = el('li');
-          item.textContent = sp.textContent;
+          Array.prototype.forEach.call(sp.childNodes, function (n) { item.appendChild(stripIds(n.cloneNode(true))); });
           sourceList.appendChild(item);
         });
         dates.appendChild(sourceList);
@@ -595,9 +597,10 @@
       var sel = '[data-draw="' + (window.CSS && CSS.escape ? CSS.escape(name) : name) + '"]';
       return Array.prototype.filter.call(root.querySelectorAll(sel), function (el) {
         if (el.closest('[hidden]')) return false;
-        // Closed sections draw when opened, at their real width.
+        // Closed sections draw when opened, at their real width. The Source dates list holds only
+        // text, so it is filled while closed and is already correct when a reader opens it.
         var shut = el.closest('details:not([open])');
-        if (shut && !el.closest('summary')) return false;
+        if (shut && !el.closest('summary') && !shut.classList.contains('rt-source-dates')) return false;
         var parent = el.parentElement;
         return !(parent && parent.closest('[data-draw]'));
       });
